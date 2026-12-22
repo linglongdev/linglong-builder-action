@@ -273,7 +273,7 @@
     {
       "parameters": {
         "mode": "runOnceForEachItem",
-        "jsCode": "const original = $('合并回调信息').item.json;\nconst attempt = (original.attempt || 0) + 1;\nlet run_status = $json.status;\nlet run_conclusion = $json.conclusion;\nif (attempt >= 240 && run_status !== 'completed') {\n  run_status = 'completed';\n  run_conclusion = 'timed_out';\n}\nreturn { json: { ...original, attempt, run_status, run_conclusion } };"
+        "jsCode": "const current = $('等待构建完成').item.json;\nconst attempt = (current.attempt || 0) + 1;\nlet run_status = $json.status;\nlet run_conclusion = $json.conclusion;\nif (attempt >= 240 && run_status !== 'completed') {\n  run_status = 'completed';\n  run_conclusion = 'timed_out';\n}\nreturn { json: { ...current, attempt, run_status, run_conclusion } };"
       },
       "id": "38d9fcdb-4bb8-4f61-ba38-46b1b4e30e81",
       "name": "合并运行状态",
