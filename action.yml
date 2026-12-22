@@ -77,10 +77,9 @@ runs:
         fi
 
         ll-builder --version
-        echo "enable mirror"
-        ll-builder repo enable-mirror stable
-        echo "mirror list"
-        curl -fsS https://mirror-repo-linglong.deepin.com/api/v2/mirrors/stable || true
+        echo "configure stable repository"
+        ll-builder repo add stable https://mirror-repo-linglong.deepin.com || ll-builder repo update stable https://mirror-repo-linglong.deepin.com
+        ll-builder repo set-default stable
         echo "cache list"
         ll-builder list
         export LINYAPS_BACKTRACE=true
