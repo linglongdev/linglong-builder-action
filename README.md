@@ -32,7 +32,8 @@ Content-Type: application/json
     "repository": "owner/repo",
     "ref": "3b48f44e75bcd3c386525209abfa9d375693073c",
     "arch": "amd64",
-    "name": "app-id/pr123"
+    "name": "app-id/pr123",
+    "webhook": "https://n8n.example/webhook/pr-build"
   }
 }
 ```
@@ -54,14 +55,18 @@ Content-Type: application/json
     "repository": "owner/repo",
     "ref": "3b48f44e75bcd3c386525209abfa9d375693073c",
     "arch": "amd64",
-    "name": "app-id/pr123"
+    "name": "app-id/pr123",
+    "webhook": "https://n8n.example/webhook/pr-build"
   }
 }
 ```
 
 Release 使用 `build-release.yml`。
 
-两种触发方式都会把 `name` + `arch` 写到 run 的显示名（`run-name`）里。由于 dispatch API 不直接返回 run id，n8n 可以在 dispatch 后列最近的 workflow runs 并按显示名找到运行：
+两种触发方式都会把 `name` + `arch` 写到 run 的显示名（`run-name`）里。由于 dispatch API 不直接返回 run id，有两种方式获取：
+
+- 传 `webhook` 参数：workflow 启动后会 POST 一个包含 `run_id`/`run_url` 的 JSON 到该 URL（见下文）。
+- 或 dispatch 后列最近的 workflow runs，并按显示名找到运行：
 
 ```http
 GET https://api.github.com/repos/linglongdev/linglong-builder-action/actions/runs?per_page=20
@@ -80,9 +85,32 @@ GET https://api.github.com/repos/linglongdev/linglong-builder-action/actions/run
 | `LINGLONG_ARCH` | `arch` | 仅 `amd64` / `arm64`；其他架构跳过 |
 | `LINGLONG_FILE` | `file`（可选） | 默认 amd64 用 `linglong.yaml`，arm64 用 `arm64/linglong.yaml` |
 | `_NAME` | `name`（可选，建议传） | 用于生成 run 标题，建议唯一 |
-| `WEBHOOK` / `WEBHOOK_SUCCESS` | — | 当前 Jenkins pipeline 没有使用，可以删除 |
+| `WEBHOOK` | `webhook`（可选） | workflow 启动时回调，payload 含 run_id |
+| `WEBHOOK_SUCCESS` | — | 暂未实现完成回调 |
 
 建议 PR 的 `name` 用 `<appid>_pr<N>`，Release 用 `<appid>_<version>`。run 标题会是 `PR <name> [<arch>]` 或 `Release <name> [<arch>]`。`repository_dispatch` 返回 204，不返回 run id，n8n 需要列 runs 并按 `display_title` + `created_at` 匹配。
+
+### 启动 webhook 回调
+
+如果传入 `webhook`，workflow 会在输入校验通过后、构建开始前，向该 URL POST 一个 JSON：
+
+```json
+{
+  "event": "started",
+  "run_id": "51047013996",
+  "run_url": "https://github.com/linglongdev/linglong-builder-action/actions/runs/51047013996",
+  "workflow": "pr-build",
+  "repository": "linglongdev/cn.org.linyaps.preloader",
+  "ref": "25.2.1.0",
+  "arch": "amd64",
+  "name": "app-id_pr123"
+}
+```
+
+- `workflow` 是 `pr-build` 或 `release-build`。
+- 回调失败不会阻止构建；n8n 仍可用 Actions API 查询 run。
+- 目前只实现启动回调，`WEBHOOK_SUCCESS` / 完成回调暂未实现。
+- `webhook` URL 会出现在 workflow run 的输入/事件里；公开仓库中可见。如果 URL 带 token，建议使用固定端点，或后续改为 secret。
 
 PR artifact 名称为 `uab-<arch>-<run_id>`。GitHub Actions artifact 下载需要 token（不再是 Jenkins 的匿名链接）；如果 PR 评论需要匿名下载，n8n 需要下载后另存到公共存储。GitHub Actions 也没有 Jenkins 那种按 run 的 badge；评论里可用 run 页面链接替代，或在构建完成后更新评论。
 
@@ -93,6 +121,7 @@ PR artifact 名称为 `uab-<arch>-<run_id>`。GitHub Actions artifact 下载需�
 - `linglong.yaml` 中 `sources` 的 URL 必须能从公网访问。仅内网 DNS 可达的主机（例如当前解析到 `10.0.32.52` 的 `pools.uniontech.com`）在 GitHub-hosted runner 上会解析失败；这类仓库需要使用有内网访问权限的 self-hosted runner，或先把依赖发布到公网可访问的位置。
 - PPA 偶尔会返回 522，action 的 apt 安装步骤会自动重试。
 - 源仓库需要是公开仓库（workflow 默认使用 GITHUB_TOKEN checkout 源仓库）；如果要构建私有仓库，需要再配置有源仓库读权限的 token。
+- `webhook` 参数会出现在 workflow run 的输入/事件里；如果回调 URL 带 token，建议使用固定端点或另配 secret。
 - n8n 若需要拿 PR 的状态/日志/artifact，需要使用有 `actions: read` 权限的 token。
 
 ## 单独使用 composite action
