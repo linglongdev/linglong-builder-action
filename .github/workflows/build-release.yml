@@ -133,6 +133,7 @@ jobs:
           LINGLONG_USERNAME: ${{ secrets.LINGLONG_USERNAME }}
           LINGLONG_PASSWORD: ${{ secrets.LINGLONG_PASSWORD }}
           LINGLONG_FILE: ${{ steps.linglong.outputs.file }}
+          LINGLONG_CONNECT_TIMEOUT: "300"
         run: |
           set -euo pipefail
           if [ -z "${LINGLONG_USERNAME:-}" ] || [ -z "${LINGLONG_PASSWORD:-}" ]; then

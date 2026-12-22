@@ -69,6 +69,7 @@ runs:
         LINGLONG_FILE: ${{ inputs.file }}
         SKIP_STRIP_SYMBOLS: ${{ inputs.skip-strip-symbols }}
         ISOLATE_NETWORK: ${{ inputs.isolate-network }}
+        LINGLONG_CONNECT_TIMEOUT: "300"
       run: |
         set -euo pipefail
         if [ ! -f "$LINGLONG_FILE" ]; then
