@@ -124,7 +124,7 @@ PR artifact 名称为 `uab-<arch>-<run_id>`。GitHub Actions artifact 下载需�
 - 为每个架构创建 GitHub Check Run，轮询 Actions run 状态，完成后更新 check 的 conclusion 和 `details_url`。
 - 不添加 PR label、不自动发 PR 评论；状态由 check run 表示。
 - 需要 `linglong-cicd` App 具备 `Actions: Read and write`、`Checks: write`。
-- 工作流默认 `active: false`；启用前先停用旧的 Jenkins PR 工作流。Webhook path 复用了旧值，GitHub webhook 不需要改。
+- 工作流默认 `active: false`；启用前先停用旧的 Jenkins PR 工作流。Webhook path 复用了旧 Webhook 节点的 path；如果 GitHub webhook 不是指向这个 path，需要改成新 workflow 的 URL。
 
 ## 运行环境说明
 
