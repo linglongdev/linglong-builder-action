@@ -77,6 +77,7 @@ GET https://api.github.com/repos/linglongdev/linglong-builder-action/actions/run
 - 依赖从公开 stable 仓库 `https://mirror-repo-linglong.deepin.com` 拉取（与当前 Jenkins 的 `app-build-template` 一致）。
 - `linglong.yaml` 中 `sources` 的 URL 必须能从公网访问。仅内网 DNS 可达的主机（例如当前解析到 `10.0.32.52` 的 `pools.uniontech.com`）在 GitHub-hosted runner 上会解析失败；这类仓库需要使用有内网访问权限的 self-hosted runner，或先把依赖发布到公网可访问的位置。
 - PPA 偶尔会返回 522，action 的 apt 安装步骤会自动重试。
+- 源仓库需要是公开仓库（workflow 默认使用 GITHUB_TOKEN checkout 源仓库）；如果要构建私有仓库，需要再配置有源仓库读权限的 token。
 - n8n 若需要拿 PR 的状态/日志/artifact，需要使用有 `actions: read` 权限的 token。
 
 ## 单独使用 composite action
