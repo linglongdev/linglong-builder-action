@@ -85,7 +85,7 @@ GET https://api.github.com/repos/linglongdev/linglong-builder-action/actions/run
 | `LINGLONG_ARCH` | `arch` | 仅 `amd64` / `arm64`；其他架构跳过 |
 | `LINGLONG_FILE` | `file`（可选） | 默认 amd64 用 `linglong.yaml`，arm64 用 `arm64/linglong.yaml` |
 | `_NAME` | `name`（可选，建议传） | 用于生成 run 标题，建议唯一 |
-| `WEBHOOK` | `webhook`（可选） | workflow 启动时回调，payload 含 run_id |
+| `WEBHOOK` | `webhook` / `resumeUrl`（可选） | workflow 启动时回调，payload 含 run_id；`resumeUrl` 供 n8n GitHub 节点使用 |
 | `WEBHOOK_SUCCESS` | — | 暂未实现完成回调 |
 
 建议 PR 的 `name` 用 `<appid>_pr<N>`，Release 用 `<appid>_<version>`。run 标题会是 `PR <name> [<arch>]` 或 `Release <name> [<arch>]`。`repository_dispatch` 返回 204，不返回 run id，n8n 需要列 runs 并按 `display_title` + `created_at` 匹配。
@@ -111,6 +111,7 @@ GET https://api.github.com/repos/linglongdev/linglong-builder-action/actions/run
 - 回调失败不会阻止构建；n8n 仍可用 Actions API 查询 run。
 - 目前只实现启动回调，`WEBHOOK_SUCCESS` / 完成回调暂未实现。
 - `webhook` URL 会出现在 workflow run 的输入/事件里；公开仓库中可见。如果 URL 带 token，建议使用固定端点，或后续改为 secret。
+- n8n 的 GitHub 节点使用 `Dispatch and Wait for Completion` 时，会自动把 `resumeUrl` 作为输入传给 workflow；workflow 把 `resumeUrl` 当作 `webhook` 的别名。该节点走 `workflow_dispatch`，需要 `actions: write` 权限。
 
 PR artifact 名称为 `uab-<arch>-<run_id>`。GitHub Actions artifact 下载需要 token（不再是 Jenkins 的匿名链接）；如果 PR 评论需要匿名下载，n8n 需要下载后另存到公共存储。GitHub Actions 也没有 Jenkins 那种按 run 的 badge；评论里可用 run 页面链接替代，或在构建完成后更新评论。
 
