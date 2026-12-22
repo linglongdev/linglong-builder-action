@@ -102,6 +102,7 @@ jobs:
             --arg name "$NAME" \
             '{event: $event, run_id: $run_id, run_url: $run_url, workflow: $workflow, repository: $repository, ref: $ref, arch: $arch, name: $name}')
           curl -fsS --retry 2 --retry-delay 3 --max-time 15 \
+            -o /dev/null \
             -H 'Content-Type: application/json' \
             --data "$payload" \
             "$WEBHOOK_URL"
