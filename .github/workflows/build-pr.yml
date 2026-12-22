@@ -1,0 +1,124 @@
+name: Build PR UAB
+
+on:
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: "Source repository (owner/name)"
+        required: true
+        type: string
+      ref:
+        description: "Commit SHA, tag, or branch to build"
+        required: true
+        type: string
+      arch:
+        description: "Target architecture"
+        required: true
+        type: choice
+        options:
+          - amd64
+          - arm64
+      file:
+        description: "linglong.yaml path (defaults to linglong.yaml for amd64 and arm64/linglong.yaml for arm64)"
+        required: false
+        type: string
+        default: ""
+      name:
+        description: "Optional display name, for example app-id/pr123"
+        required: false
+        type: string
+        default: ""
+  repository_dispatch:
+    types: [pr-build]
+
+run-name: >-
+  PR ${{ github.event.inputs.name || github.event.client_payload.name || github.event.inputs.repository || github.event.client_payload.repository }}
+  [${{ github.event.inputs.arch || github.event.client_payload.arch }}]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build UAB (${{ github.event.inputs.arch || github.event.client_payload.arch }})
+    runs-on: ${{ (github.event.inputs.arch || github.event.client_payload.arch) == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 120
+    env:
+      SOURCE_REPOSITORY: ${{ github.event.inputs.repository || github.event.client_payload.repository }}
+      SOURCE_REF: ${{ github.event.inputs.ref || github.event.client_payload.ref }}
+      ARCH: ${{ github.event.inputs.arch || github.event.client_payload.arch }}
+      INPUT_FILE: ${{ github.event.inputs.file || github.event.client_payload.file }}
+    steps:
+      - name: Validate inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$ARCH" in
+            amd64|arm64) ;;
+            *) echo "::error::arch must be amd64 or arm64 (got: $ARCH)"; exit 1 ;;
+          esac
+          if [ -z "$SOURCE_REPOSITORY" ] || [ -z "$SOURCE_REF" ]; then
+            echo "::error::repository and ref are required"
+            exit 1
+          fi
+
+      - name: Checkout source repository
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.event.inputs.repository || github.event.client_payload.repository }}
+          ref: ${{ github.event.inputs.ref || github.event.client_payload.ref }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Checkout build tooling
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.sha }}
+          path: .build-action
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Resolve linglong.yaml
+        id: linglong
+        shell: bash
+        run: |
+          set -euo pipefail
+          file="$INPUT_FILE"
+          if [ -z "$file" ]; then
+            if [ "$ARCH" = "arm64" ]; then
+              file="arm64/linglong.yaml"
+            else
+              file="linglong.yaml"
+            fi
+          fi
+          if [ ! -f "$file" ]; then
+            echo "::error::$SOURCE_REPOSITORY@$SOURCE_REF does not contain $file for $ARCH"
+            exit 1
+          fi
+          echo "file=$file" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve cache key
+        id: cache
+        shell: bash
+        env:
+          REPOSITORY_NAME: ${{ github.event.inputs.repository || github.event.client_payload.repository }}
+        run: |
+          set -euo pipefail
+          echo "key=${REPOSITORY_NAME//\//-}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and export UAB
+        uses: ./.build-action
+        with:
+          file: ${{ steps.linglong.outputs.file }}
+          format: uab
+          skip-strip-symbols: true
+          cache-key: ${{ steps.cache.outputs.key }}
+
+      - name: Upload UAB
+        uses: actions/upload-artifact@v4
+        with:
+          name: uab-${{ env.ARCH }}-${{ github.run_id }}
+          path: "**/*.uab"
+          if-no-files-found: error
+          retention-days: 30

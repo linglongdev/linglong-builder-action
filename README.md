@@ -1,8 +1,77 @@
 # linglong-builder-action
 
-使用github action构建玲珑
+使用 GitHub Actions 构建玲珑。支持 amd64 和 arm64（loong64/sw64/mips64 暂不支持）。
 
-## 例子
+## 在单个仓库中构建其他仓库
+
+本仓库内置两个可被 n8n 触发的 workflow，**其他仓库不需要添加任何 workflow 文件**：
+
+| workflow | 用途 | 结果 |
+|---|---|---|
+| `build-pr.yml` | 构建其他仓库的 PR（或任意 ref） | 上传 `*.uab` artifact |
+| `build-release.yml` | 构建合并后的 Release | 构建并 `ll-builder push` 到 dev 仓库 |
+
+- `amd64` 使用 `ubuntu-24.04` runner，默认 `linglong.yaml`。
+- `arm64` 使用 `ubuntu-24.04-arm` runner，默认 `arm64/linglong.yaml`。
+- 可通过 `file` 输入覆盖 `linglong.yaml` 的路径。
+- PR 构建的 UAB artifact 保留 30 天。
+- Release 构建需要在本仓库配置 secrets：`LINGLONG_USERNAME`、`LINGLONG_PASSWORD`（默认推到 `https://repo-dev.linyaps.org.cn` 的 `dev` 仓库，可用 `repo_url` / `repo_name` 覆盖）。
+
+### n8n 触发方式一：`repository_dispatch`（触发不需要 Actions 权限）
+
+`repository_dispatch` 只需要 `contents: write` 权限（现有 `linglong-cicd` App 已有），所以 n8n 用现有 App 凭据就能触发。POST：
+
+```http
+POST https://api.github.com/repos/linglongdev/linglong-builder-action/dispatches
+Authorization: Bearer <github-token>
+Content-Type: application/json
+
+{
+  "event_type": "pr-build",
+  "client_payload": {
+    "repository": "owner/repo",
+    "ref": "3b48f44e75bcd3c386525209abfa9d375693073c",
+    "arch": "amd64",
+    "name": "app-id/pr123"
+  }
+}
+```
+
+Release 用 `event_type: "release-build"`，其余字段相同，可选加 `repo_url`、`repo_name`。
+
+### n8n 触发方式二：`workflow_dispatch`
+
+需要 token 有 `actions: write` 权限：
+
+```http
+POST https://api.github.com/repos/linglongdev/linglong-builder-action/actions/workflows/build-pr.yml/dispatches
+Authorization: Bearer <github-token>
+Content-Type: application/json
+
+{
+  "ref": "main",
+  "inputs": {
+    "repository": "owner/repo",
+    "ref": "3b48f44e75bcd3c386525209abfa9d375693073c",
+    "arch": "amd64",
+    "name": "app-id/pr123"
+  }
+}
+```
+
+Release 使用 `build-release.yml`。
+
+两种触发方式都会把 `name` + `arch` 写到 run 的显示名（`run-name`）里。由于 dispatch API 不直接返回 run id，n8n 可以在 dispatch 后列最近的 workflow runs 并按显示名找到运行：
+
+```http
+GET https://api.github.com/repos/linglongdev/linglong-builder-action/actions/runs?per_page=20
+```
+
+随后可用 run id 拼出运行页面和 artifact 页面。
+
+> 注意：如果用现有 `linglong-cicd` App 的 token 去查询 runs / artifacts（上一条 `GET`），App 需要额外的 `actions: read` 权限；仅触发构建不需要。也可以用单独的 PAT 做状态查询。
+
+## 单独使用 composite action
 
 ```yaml
 name: CI
@@ -24,10 +93,12 @@ jobs:
 
       - name: ll-builder-build
         uses: myml/linglong-builder-action@main
-      
+        with:
+          file: linglong.yaml
+          format: uab
+
       - uses: actions/upload-artifact@v4
         with:
-          name: layers
-          path: ./*.layer
-
+          name: output
+          path: "**/*.uab"
 ```

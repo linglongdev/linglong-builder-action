@@ -1,16 +1,28 @@
 # action.yml
 name: "ll-builder-build"
-description: "linyaps builder action"
+description: "Build a linyaps project from linglong.yaml"
 author: myml
 inputs:
   file:
     description: "linglong.yaml file path"
     default: "linglong.yaml"
-    required: true
+    required: false
   format:
-    description: "layer or uab"
+    description: "Export format: layer, uab, or none (build only)"
     default: "layer"
-    required: true
+    required: false
+  skip-strip-symbols:
+    description: "Pass --skip-strip-symbols to ll-builder build"
+    default: "false"
+    required: false
+  isolate-network:
+    description: "Pass --isolate-network to ll-builder build"
+    default: "false"
+    required: false
+  cache-key:
+    description: "Optional extra cache key segment (for example the source repository)"
+    default: ""
+    required: false
 
 branding:
   icon: align-center
@@ -22,8 +34,9 @@ runs:
     - name: Install
       shell: bash
       run: |
-        echo "deb [trusted=yes] https://ppa.linyaps.org.cn/release/xUbuntu_24.04/ ./" | sudo tee /etc/apt/sources.list.d/linglong.list
-        sudo apt update
+        set -euo pipefail
+        echo "deb [trusted=yes] https://ppa.linyaps.org.cn/release/Ubuntu_24.04/ ./" | sudo tee /etc/apt/sources.list.d/linglong.list >/dev/null
+        sudo apt-get update
         sudo apt-get install -y --no-install-recommends linglong-builder linglong-box
 
     - name: Cache
@@ -31,31 +44,57 @@ runs:
       with:
         path: |
           ~/.cache/linglong-builder
-        key: linglong-builder-${{ hashFiles(inputs.file) }}
+        key: linglong-builder-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-key }}-${{ hashFiles(inputs.file) }}
         restore-keys: |
-          linglong-builder-
-          Linux-linglong-builder-
+          linglong-builder-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-key }}-
+          linglong-builder-${{ runner.os }}-${{ runner.arch }}-
 
     - name: Build
       shell: bash
+      env:
+        LINGLONG_FILE: ${{ inputs.file }}
+        SKIP_STRIP_SYMBOLS: ${{ inputs.skip-strip-symbols }}
+        ISOLATE_NETWORK: ${{ inputs.isolate-network }}
       run: |
+        set -euo pipefail
+        if [ ! -f "$LINGLONG_FILE" ]; then
+          echo "::error::linglong.yaml not found: $LINGLONG_FILE"
+          exit 1
+        fi
+
         ll-builder --version
         echo "enable mirror"
         ll-builder repo enable-mirror stable
         echo "mirror list"
-        curl https://mirror-repo-linglong.deepin.com/api/v2/mirrors/stable
+        curl -fsS https://mirror-repo-linglong.deepin.com/api/v2/mirrors/stable || true
         echo "cache list"
         ll-builder list
         export LINYAPS_BACKTRACE=true
         export LINYAPS_LOG_LEVEL=debug
-        ll-builder build
+
+        args=(-f "$LINGLONG_FILE")
+        case "$SKIP_STRIP_SYMBOLS" in
+          true|True|1) args+=(--skip-strip-symbols) ;;
+        esac
+        case "$ISOLATE_NETWORK" in
+          true|True|1) args+=(--isolate-network) ;;
+        esac
+        ll-builder build "${args[@]}"
 
     - name: Export Layer
       if: ${{ inputs.format == 'layer' }}
       shell: bash
-      run: ll-builder export --layer
+      env:
+        LINGLONG_FILE: ${{ inputs.file }}
+      run: |
+        set -euo pipefail
+        ll-builder export --layer -f "$LINGLONG_FILE"
 
     - name: Export UAB
       if: ${{ inputs.format == 'uab' }}
       shell: bash
-      run: ll-builder export
+      env:
+        LINGLONG_FILE: ${{ inputs.file }}
+      run: |
+        set -euo pipefail
+        ll-builder export -f "$LINGLONG_FILE"
