@@ -71,6 +71,21 @@ GET https://api.github.com/repos/linglongdev/linglong-builder-action/actions/run
 
 > 注意：如果用现有 `linglong-cicd` App 的 token 去查询 runs / artifacts（上一条 `GET`），App 需要额外的 `actions: read` 权限；仅触发构建不需要。也可以用单独的 PAT 做状态查询。
 
+### 从现有 Jenkins 参数迁移
+
+| Jenkins 参数 | 新接口字段 | 说明 |
+|---|---|---|
+| `REPO` | `repository` | `owner/repo` |
+| `REF` | `ref` | commit、tag 或 branch |
+| `LINGLONG_ARCH` | `arch` | 仅 `amd64` / `arm64`；其他架构跳过 |
+| `LINGLONG_FILE` | `file`（可选） | 默认 amd64 用 `linglong.yaml`，arm64 用 `arm64/linglong.yaml` |
+| `_NAME` | `name`（可选，建议传） | 用于生成 run 标题，建议唯一 |
+| `WEBHOOK` / `WEBHOOK_SUCCESS` | — | 当前 Jenkins pipeline 没有使用，可以删除 |
+
+建议 PR 的 `name` 用 `<appid>_pr<N>`，Release 用 `<appid>_<version>`。run 标题会是 `PR <name> [<arch>]` 或 `Release <name> [<arch>]`。`repository_dispatch` 返回 204，不返回 run id，n8n 需要列 runs 并按 `display_title` + `created_at` 匹配。
+
+PR artifact 名称为 `uab-<arch>-<run_id>`。GitHub Actions artifact 下载需要 token（不再是 Jenkins 的匿名链接）；如果 PR 评论需要匿名下载，n8n 需要下载后另存到公共存储。GitHub Actions 也没有 Jenkins 那种按 run 的 badge；评论里可用 run 页面链接替代，或在构建完成后更新评论。
+
 ## 运行环境说明
 
 - workflow 默认使用 GitHub-hosted runners（`ubuntu-24.04` / `ubuntu-24.04-arm`），不是内网构建机。
