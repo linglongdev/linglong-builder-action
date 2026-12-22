@@ -119,6 +119,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: uab-${{ env.ARCH }}-${{ github.run_id }}
-          path: "**/*.uab"
+          path: "*.uab"
           if-no-files-found: error
           retention-days: 30

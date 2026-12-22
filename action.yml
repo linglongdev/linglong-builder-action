@@ -36,8 +36,22 @@ runs:
       run: |
         set -euo pipefail
         echo "deb [trusted=yes] https://ppa.linyaps.org.cn/release/Ubuntu_24.04/ ./" | sudo tee /etc/apt/sources.list.d/linglong.list >/dev/null
-        sudo apt-get update
-        sudo apt-get install -y --no-install-recommends linglong-builder linglong-box
+
+        # The PPA is behind a CDN and occasionally returns 522 from the origin.
+        # apt's own retry is not enough because the package list/index in that
+        # case looks valid, so retry the whole update+install transaction.
+        for attempt in 1 2 3 4 5; do
+          echo "apt-get update/install attempt ${attempt}/5"
+          if sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=60 -o Acquire::https::Timeout=60 update \
+             && sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=60 -o Acquire::https::Timeout=60 install -y --no-install-recommends linglong-builder linglong-box; then
+            break
+          fi
+          if [ "$attempt" = "5" ]; then
+            echo "::error::failed to install linglong-builder/linglong-box after 5 attempts"
+            exit 1
+          fi
+          sleep 10
+        done
 
     - name: Cache
       uses: actions/cache@v4
@@ -55,6 +69,7 @@ runs:
         LINGLONG_FILE: ${{ inputs.file }}
         SKIP_STRIP_SYMBOLS: ${{ inputs.skip-strip-symbols }}
         ISOLATE_NETWORK: ${{ inputs.isolate-network }}
+        LINGLONG_CONNECT_TIMEOUT: "300"
       run: |
         set -euo pipefail
         if [ ! -f "$LINGLONG_FILE" ]; then
@@ -63,10 +78,9 @@ runs:
         fi
 
         ll-builder --version
-        echo "enable mirror"
-        ll-builder repo enable-mirror stable
-        echo "mirror list"
-        curl -fsS https://mirror-repo-linglong.deepin.com/api/v2/mirrors/stable || true
+        echo "configure stable repository"
+        ll-builder repo add stable https://mirror-repo-linglong.deepin.com || ll-builder repo update stable https://mirror-repo-linglong.deepin.com
+        ll-builder repo set-default stable
         echo "cache list"
         ll-builder list
         export LINYAPS_BACKTRACE=true
