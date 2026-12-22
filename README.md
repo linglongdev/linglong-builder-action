@@ -115,6 +115,17 @@ GET https://api.github.com/repos/linglongdev/linglong-builder-action/actions/run
 
 PR artifact 名称为 `uab-<arch>-<run_id>`。GitHub Actions artifact 下载需要 token（不再是 Jenkins 的匿名链接）；如果 PR 评论需要匿名下载，n8n 需要下载后另存到公共存储。GitHub Actions 也没有 Jenkins 那种按 run 的 badge；评论里可用 run 页面链接替代，或在构建完成后更新评论。
 
+## n8n PR 工作流
+
+示例工作流见 [docs/n8n-pr-build-workflow.json](docs/n8n-pr-build-workflow.json)，可直接导入 n8n。
+
+- 只构建 `amd64` / `arm64`；amd64 优先 `amd64/linglong.yaml`，否则根 `linglong.yaml`；arm64 使用 `arm64/linglong.yaml`。
+- 用 n8n GitHub 节点的 `Dispatch and Wait for Completion` 触发 `build-pr.yml`，节点会自动把 `resumeUrl` 作为输入传给 workflow。
+- 为每个架构创建 GitHub Check Run，轮询 Actions run 状态，完成后更新 check 的 conclusion 和 `details_url`。
+- 不添加 PR label、不自动发 PR 评论；状态由 check run 表示。
+- 需要 `linglong-cicd` App 具备 `Actions: Read and write`、`Checks: write`。
+- 工作流默认 `active: false`；启用前先停用旧的 Jenkins PR 工作流。Webhook path 复用了旧值，GitHub webhook 不需要改。
+
 ## 运行环境说明
 
 - workflow 默认使用 GitHub-hosted runners（`ubuntu-24.04` / `ubuntu-24.04-arm`），不是内网构建机。

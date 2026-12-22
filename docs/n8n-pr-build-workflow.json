@@ -1,0 +1,567 @@
+{
+  "name": "Linglong PR Build (GitHub Actions)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Linglong PR Build\n- 仅构建 amd64 / arm64。\n- amd64：优先 amd64/linglong.yaml，否则根 linglong.yaml；arm64：arm64/linglong.yaml。\n- 用 GitHub 节点 Dispatch and Wait for Completion 触发 build-pr.yml，节点会自动传 resumeUrl。\n- 创建/更新 GitHub Check Run；轮询 Actions run 状态，最多约 2 小时。\n- linglong-cicd App 需要：Actions read & write、Checks write。\n- 启用前先停用旧的 Jenkins PR 工作流；Webhook path 复用旧值。",
+        "height": 460,
+        "width": 420
+      },
+      "id": "34c268a3-37f5-46d8-9c72-14faa2fefcd8",
+      "name": "说明",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -360,
+        -360
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "61a39afd-1a8f-4e4e-8eef-a9e6e29ab3cb",
+        "options": {}
+      },
+      "id": "18c6e92f-841e-4acd-8409-5c0f0b739759",
+      "name": "GitHub PR Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -320,
+        160
+      ],
+      "webhookId": "61a39afd-1a8f-4e4e-8eef-a9e6e29ab3cb"
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={\n  \"org\": \"{{ $json.body.pull_request.base.repo.owner.login }}\",\n  \"repo\": \"{{ $json.body.pull_request.base.repo.name }}\",\n  \"ref\": \"{{ $json.body.pull_request.head.sha }}\",\n  \"git_repo\": \"{{ $json.body.pull_request.head.repo.owner.login }}/{{ $json.body.pull_request.head.repo.name }}\",\n  \"tree_url\": \"https://api.github.com/repos/{{ $json.body.pull_request.head.repo.owner.login }}/{{ $json.body.pull_request.head.repo.name }}/git/trees/{{ $json.body.pull_request.head.sha }}\",\n  \"number\": \"{{ $json.body.number }}\",\n  \"action\": \"{{ $json.body.action }}\"\n}",
+        "options": {}
+      },
+      "id": "1758bba4-521a-4540-80d5-4d389669cfa1",
+      "name": "提取 PR 信息",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -96,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const allowed = new Set(['opened', 'synchronize', 'reopened']);\nreturn $input.all().filter((item) => allowed.has(item.json.action));"
+      },
+      "id": "36041e11-e94e-480a-a6e0-372d6f83c5c8",
+      "name": "过滤 PR 事件",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        128,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.tree_url }}?recursive=true",
+        "options": {}
+      },
+      "id": "26d170ed-deda-463f-8c89-a4d79424e53d",
+      "name": "获取文件列表",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        352,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const pr = $('提取 PR 信息').first().json;\nconst tree = $input.first().json.tree || [];\nconst paths = new Set(tree.map((t) => t.path));\nconst archs = [];\nif (paths.has('amd64/linglong.yaml')) {\n  archs.push({ arch: 'amd64', file: 'amd64/linglong.yaml' });\n} else if (paths.has('linglong.yaml')) {\n  archs.push({ arch: 'amd64', file: 'linglong.yaml' });\n}\nif (paths.has('arm64/linglong.yaml')) {\n  archs.push({ arch: 'arm64', file: 'arm64/linglong.yaml' });\n}\nreturn archs.map((a) => ({ json: { ...pr, ...a, name: `${pr.repo}/pr${pr.number}` } }));"
+      },
+      "id": "9df98cbf-2c25-4b74-b2dd-ca4c2f176194",
+      "name": "筛选架构",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        576,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "11a33058-ee2e-4b30-a9f1-2d29c8bc668a",
+      "name": "Loop Over Items",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        800,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.github.com/repos/{{ $json.org }}/{{ $json.repo }}/check-runs",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/vnd.github+json"
+            },
+            {
+              "name": "X-GitHub-Api-Version",
+              "value": "2022-11-28"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"name\": \"linglong build ({{ $json.arch }})\",\n  \"head_sha\": \"{{ $json.ref }}\",\n  \"status\": \"in_progress\",\n  \"details_url\": \"https://github.com/linglongdev/linglong-builder-action/actions/workflows/build-pr.yml\",\n  \"output\": {\n    \"title\": \"Build in progress\",\n    \"summary\": \"Building {{ $json.git_repo }}@{{ $json.ref }} for {{ $json.arch }}\"\n  }\n}",
+        "options": {}
+      },
+      "id": "019d20a1-1630-4ece-acbc-f965f76b7119",
+      "name": "创建 Check Run",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1024,
+        0
+      ],
+      "credentials": {
+        "githubApi": {
+          "id": "Pzn62GLK0hSnbkgp",
+          "name": "linglong-cicd"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const original = $('筛选架构').item.json;\nreturn { json: { ...original, check_run_id: $json.id } };"
+      },
+      "id": "86416483-17fa-4cbd-88b7-e282ebbb6d9e",
+      "name": "合并 Check Run 信息",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1248,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "workflow",
+        "operation": "dispatchAndWait",
+        "owner": {
+          "__rl": true,
+          "value": "linglongdev",
+          "mode": "name"
+        },
+        "repository": {
+          "__rl": true,
+          "value": "linglong-builder-action",
+          "mode": "name"
+        },
+        "workflowId": {
+          "__rl": true,
+          "value": "build-pr.yml",
+          "mode": "filename"
+        },
+        "ref": {
+          "__rl": true,
+          "value": "main",
+          "mode": "name"
+        },
+        "inputs": "={{ JSON.stringify({ repository: $json.git_repo, ref: $json.ref, arch: $json.arch, file: $json.file, name: $json.name }) }}",
+        "options": {
+          "limitWaitTime": {
+            "values": {
+              "limitType": "afterTimeInterval",
+              "resumeAmount": 10,
+              "resumeUnit": "minutes"
+            }
+          }
+        }
+      },
+      "id": "ef1700eb-9b85-4445-baf2-466e4ed3781e",
+      "name": "触发 GitHub Actions",
+      "type": "n8n-nodes-base.github",
+      "typeVersion": 1.1,
+      "position": [
+        1472,
+        0
+      ],
+      "credentials": {
+        "githubApi": {
+          "id": "Pzn62GLK0hSnbkgp",
+          "name": "linglong-cicd"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const original = $('合并 Check Run 信息').item.json;\nreturn { json: { ...original, run_id: $json.run_id, run_url: $json.run_url, callback: $json } };"
+      },
+      "id": "8a87011f-effa-44fb-8790-9e6d4648afb4",
+      "name": "合并回调信息",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1696,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "amount": 30,
+        "unit": "seconds"
+      },
+      "id": "c60e6167-3077-4f3b-b9e7-4cdc66c6e148",
+      "name": "等待构建完成",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1920,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.github.com/repos/linglongdev/linglong-builder-action/actions/runs/{{ $json.run_id }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/vnd.github+json"
+            },
+            {
+              "name": "X-GitHub-Api-Version",
+              "value": "2022-11-28"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "cf332275-41fc-44da-bbb4-18c98412db26",
+      "name": "查询运行状态",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2144,
+        0
+      ],
+      "credentials": {
+        "githubApi": {
+          "id": "Pzn62GLK0hSnbkgp",
+          "name": "linglong-cicd"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const original = $('合并回调信息').item.json;\nconst attempt = (original.attempt || 0) + 1;\nlet run_status = $json.status;\nlet run_conclusion = $json.conclusion;\nif (attempt >= 240 && run_status !== 'completed') {\n  run_status = 'completed';\n  run_conclusion = 'timed_out';\n}\nreturn { json: { ...original, attempt, run_status, run_conclusion } };"
+      },
+      "id": "38d9fcdb-4bb8-4f61-ba38-46b1b4e30e81",
+      "name": "合并运行状态",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2368,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "8f914d5a-ddbb-4940-865e-4dde4e8d5242",
+              "leftValue": "={{ $json.run_status }}",
+              "rightValue": "completed",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "f51fa34b-590b-459b-8f54-86b955b6ac6d",
+      "name": "判断是否完成",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2592,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const map = {\n  success: 'success',\n  failure: 'failure',\n  cancelled: 'cancelled',\n  skipped: 'skipped',\n  timed_out: 'timed_out',\n  action_required: 'action_required',\n  neutral: 'neutral',\n  stale: 'failure',\n};\nconst check_conclusion = $json.run_status === 'completed' ? (map[$json.run_conclusion] || 'failure') : 'timed_out';\nreturn { json: { ...$json, check_conclusion } };"
+      },
+      "id": "b81daaa7-f987-4962-877d-afb3c9b0f39c",
+      "name": "计算 Check 结论",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2816,
+        -144
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "=https://api.github.com/repos/{{ $json.org }}/{{ $json.repo }}/check-runs/{{ $json.check_run_id }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/vnd.github+json"
+            },
+            {
+              "name": "X-GitHub-Api-Version",
+              "value": "2022-11-28"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"status\": \"completed\",\n  \"conclusion\": \"{{ $json.check_conclusion }}\",\n  \"details_url\": \"{{ $json.run_url }}\",\n  \"output\": {\n    \"title\": \"Build {{ $json.check_conclusion }}\",\n    \"summary\": \"{{ $json.git_repo }}@{{ $json.ref }} ({{ $json.arch }}). GitHub Actions run: {{ $json.run_url }}\"\n  }\n}",
+        "options": {}
+      },
+      "id": "52c9b9a7-9298-40c4-bddc-5e570030a9a3",
+      "name": "更新 Check Run",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3040,
+        -144
+      ],
+      "credentials": {
+        "githubApi": {
+          "id": "Pzn62GLK0hSnbkgp",
+          "name": "linglong-cicd"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "GitHub PR Webhook": {
+      "main": [
+        [
+          {
+            "node": "提取 PR 信息",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "提取 PR 信息": {
+      "main": [
+        [
+          {
+            "node": "过滤 PR 事件",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "过滤 PR 事件": {
+      "main": [
+        [
+          {
+            "node": "获取文件列表",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "获取文件列表": {
+      "main": [
+        [
+          {
+            "node": "筛选架构",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "筛选架构": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Items": {
+      "main": [
+        [],
+        [
+          {
+            "node": "创建 Check Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "创建 Check Run": {
+      "main": [
+        [
+          {
+            "node": "合并 Check Run 信息",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "合并 Check Run 信息": {
+      "main": [
+        [
+          {
+            "node": "触发 GitHub Actions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "触发 GitHub Actions": {
+      "main": [
+        [
+          {
+            "node": "合并回调信息",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "合并回调信息": {
+      "main": [
+        [
+          {
+            "node": "等待构建完成",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "等待构建完成": {
+      "main": [
+        [
+          {
+            "node": "查询运行状态",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "查询运行状态": {
+      "main": [
+        [
+          {
+            "node": "合并运行状态",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "合并运行状态": {
+      "main": [
+        [
+          {
+            "node": "判断是否完成",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "判断是否完成": {
+      "main": [
+        [
+          {
+            "node": "计算 Check 结论",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "等待构建完成",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "计算 Check 结论": {
+      "main": [
+        [
+          {
+            "node": "更新 Check Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "更新 Check Run": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": true
+  }
+}
