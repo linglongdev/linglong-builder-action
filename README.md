@@ -17,9 +17,9 @@
 - PR 构建的 UAB artifact 保留 30 天。
 - Release 构建需要在本仓库配置 secrets：`LINGLONG_USERNAME`、`LINGLONG_PASSWORD`（默认推到 `https://repo-dev.linyaps.org.cn` 的 `dev` 仓库，可用 `repo_url` / `repo_name` 覆盖）。
 
-### n8n 触发方式一：`repository_dispatch`（推荐，不改 GitHub App 权限）
+### n8n 触发方式一：`repository_dispatch`（触发不需要 Actions 权限）
 
-`repository_dispatch` 只需要 `contents: write` 权限（现有 `linglong-cicd` App 已有）。POST：
+`repository_dispatch` 只需要 `contents: write` 权限（现有 `linglong-cicd` App 已有），所以 n8n 用现有 App 凭据就能触发。POST：
 
 ```http
 POST https://api.github.com/repos/linglongdev/linglong-builder-action/dispatches
@@ -68,6 +68,8 @@ GET https://api.github.com/repos/linglongdev/linglong-builder-action/actions/run
 ```
 
 随后可用 run id 拼出运行页面和 artifact 页面。
+
+> 注意：如果用现有 `linglong-cicd` App 的 token 去查询 runs / artifacts（上一条 `GET`），App 需要额外的 `actions: read` 权限；仅触发构建不需要。也可以用单独的 PAT 做状态查询。
 
 ## 单独使用 composite action
 
