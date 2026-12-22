@@ -121,7 +121,7 @@ PR artifact 名称为 `uab-<arch>-<run_id>`。GitHub Actions artifact 下载需�
 
 - 只构建 `amd64` / `arm64`；amd64 优先 `amd64/linglong.yaml`，否则根 `linglong.yaml`；arm64 使用 `arm64/linglong.yaml`。
 - 用 n8n GitHub 节点的 `Dispatch and Wait for Completion` 触发 `build-pr.yml`，节点会自动把 `resumeUrl` 作为输入传给 workflow。
-- 为每个架构创建 GitHub Check Run，轮询 Actions run 状态，完成后更新 check 的 conclusion 和 `details_url`。
+- 为每个架构创建 GitHub Check Run；收到 `run_id` 后立即把 check 的 `details_url` 指向具体 Actions run，完成后更新 conclusion。
 - 不添加 PR label、不自动发 PR 评论；状态由 check run 表示。
 - 需要 `linglong-cicd` App 具备 `Actions: Read and write`、`Checks: write`。
 - 工作流默认 `active: false`；启用前先停用旧的 Jenkins PR 工作流。Webhook path 复用了旧 Webhook 节点的 path；如果 GitHub webhook 不是指向这个 path，需要改成新 workflow 的 URL。

@@ -3,7 +3,7 @@
   "nodes": [
     {
       "parameters": {
-        "content": "## Linglong PR Build\n- 仅构建 amd64 / arm64。\n- amd64：优先 amd64/linglong.yaml，否则根 linglong.yaml；arm64：arm64/linglong.yaml。\n- 用 GitHub 节点 Dispatch and Wait for Completion 触发 build-pr.yml，节点会自动传 resumeUrl。\n- 创建/更新 GitHub Check Run；轮询 Actions run 状态，最多约 2 小时。\n- linglong-cicd App 需要：Actions read & write、Checks write。\n- 启用前先停用旧的 Jenkins PR 工作流；Webhook path 复用旧值。",
+        "content": "## Linglong PR Build\n- 仅构建 amd64 / arm64。\n- amd64：优先 amd64/linglong.yaml，否则根 linglong.yaml；arm64：arm64/linglong.yaml。\n- 用 GitHub 节点 Dispatch and Wait for Completion 触发 build-pr.yml，节点会自动传 resumeUrl。\n- 创建/更新 GitHub Check Run；轮询 Actions run 状态，最多约 2 小时。\n- linglong-cicd App 需要：Actions read & write、Checks write。\n- 启用前先停用旧的 Jenkins PR 工作流；Webhook path 复用旧值。\n- 收到 run_id 后立即把 Check Run 的 details_url 指向具体 Actions run。",
         "height": 460,
         "width": 420
       },
@@ -124,7 +124,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={\n  \"name\": \"linglong build ({{ $json.arch }})\",\n  \"head_sha\": \"{{ $json.ref }}\",\n  \"status\": \"in_progress\",\n  \"details_url\": \"https://github.com/linglongdev/linglong-builder-action/actions/workflows/build-pr.yml\",\n  \"output\": {\n    \"title\": \"Build in progress\",\n    \"summary\": \"Building {{ $json.git_repo }}@{{ $json.ref }} for {{ $json.arch }}\"\n  }\n}",
+        "jsonBody": "={\n  \"name\": \"linglong build ({{ $json.arch }})\",\n  \"head_sha\": \"{{ $json.ref }}\",\n  \"status\": \"in_progress\",\n  \"details_url\": \"https://github.com/linglongdev/linglong-builder-cicd/actions/workflows/build-pr.yml\",\n  \"output\": {\n    \"title\": \"Build in progress\",\n    \"summary\": \"Building {{ $json.git_repo }}@{{ $json.ref }} for {{ $json.arch }}\"\n  }\n}",
         "options": {}
       },
       "id": "019d20a1-1630-4ece-acbc-f965f76b7119",
@@ -167,7 +167,7 @@
         },
         "repository": {
           "__rl": true,
-          "value": "linglong-builder-action",
+          "value": "linglong-builder-cicd",
           "mode": "name"
         },
         "workflowId": {
@@ -222,6 +222,59 @@
     },
     {
       "parameters": {
+        "method": "PATCH",
+        "url": "=https://api.github.com/repos/{{ $json.org }}/{{ $json.repo }}/check-runs/{{ $json.check_run_id }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/vnd.github+json"
+            },
+            {
+              "name": "X-GitHub-Api-Version",
+              "value": "2022-11-28"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"status\": \"in_progress\",\n  \"details_url\": \"{{ $json.run_url }}\",\n  \"output\": {\n    \"title\": \"Build in progress\",\n    \"summary\": \"{{ $json.git_repo }}@{{ $json.ref }} ({{ $json.arch }}). GitHub Actions run: {{ $json.run_url }}\"\n  }\n}",
+        "options": {}
+      },
+      "id": "b7d165f8-78a8-4997-baaf-0673d25b719a",
+      "name": "更新 Check Run（进行中）",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1800,
+        0
+      ],
+      "credentials": {
+        "githubApi": {
+          "id": "Pzn62GLK0hSnbkgp",
+          "name": "linglong-cicd"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const original = $('合并回调信息').item.json;\nreturn { json: { ...original } };"
+      },
+      "id": "d98636ca-a23f-4e89-be2e-4af37d3c30be",
+      "name": "合并进行中 Check 信息",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1900,
+        0
+      ]
+    },
+    {
+      "parameters": {
         "amount": 30,
         "unit": "seconds"
       },
@@ -230,7 +283,7 @@
       "type": "n8n-nodes-base.wait",
       "typeVersion": 1.1,
       "position": [
-        1920,
+        2024,
         0
       ]
     },
@@ -260,7 +313,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        2144,
+        2248,
         0
       ],
       "credentials": {
@@ -280,7 +333,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        2368,
+        2472,
         0
       ]
     },
@@ -313,7 +366,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        2592,
+        2696,
         0
       ]
     },
@@ -327,7 +380,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        2816,
+        2920,
         -144
       ]
     },
@@ -360,7 +413,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        3040,
+        3144,
         -144
       ],
       "credentials": {
@@ -476,7 +529,7 @@
       "main": [
         [
           {
-            "node": "等待构建完成",
+            "node": "更新 Check Run（进行中）",
             "type": "main",
             "index": 0
           }
@@ -550,6 +603,28 @@
         [
           {
             "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "更新 Check Run（进行中）": {
+      "main": [
+        [
+          {
+            "node": "合并进行中 Check 信息",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "合并进行中 Check 信息": {
+      "main": [
+        [
+          {
+            "node": "等待构建完成",
             "type": "main",
             "index": 0
           }
