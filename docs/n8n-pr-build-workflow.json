@@ -3,7 +3,7 @@
   "nodes": [
     {
       "parameters": {
-        "content": "## Linglong PR Build\n- 仅构建 amd64 / arm64。\n- amd64：优先 amd64/linglong.yaml，否则根 linglong.yaml；arm64：arm64/linglong.yaml。\n- 用 GitHub 节点 Dispatch and Wait for Completion 触发 build-pr.yml，节点会自动传 resumeUrl。\n- 创建/更新 GitHub Check Run；轮询 Actions run 状态，最多约 2 小时。\n- linglong-cicd App 需要：Actions read & write、Checks write。\n- 启用前先停用旧的 Jenkins PR 工作流；Webhook path 复用旧值。\n- 收到 run_id 后立即把 Check Run 的 details_url 指向具体 Actions run。",
+        "content": "## Linglong PR Build\n- 仅构建 amd64 / arm64。\n- amd64：优先 amd64/linglong.yaml，否则根 linglong.yaml；arm64：arm64/linglong.yaml。\n- 用 GitHub 节点 Dispatch and Wait for Completion 触发 build-pr.yml，节点会自动传 resumeUrl。\n- 创建/更新 GitHub Check Run；轮询 Actions run 状态，最多约 2 小时。\n- linglong-cicd App 需要：Actions read & write、Checks write。\n- 启用前先停用旧的 Jenkins PR 工作流；Webhook path 复用旧值。\n- 收到 run_id 后立即把 Check Run 的 details_url 指向具体 Actions run。\n- Check Run：queued → in_progress → completed；成功后详细信息中附构建产物链接。",
         "height": 460,
         "width": 420
       },
@@ -124,7 +124,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={\n  \"name\": \"linglong build ({{ $json.arch }})\",\n  \"head_sha\": \"{{ $json.ref }}\",\n  \"status\": \"in_progress\",\n  \"details_url\": \"https://github.com/linglongdev/linglong-builder-cicd/actions/workflows/build-pr.yml\",\n  \"output\": {\n    \"title\": \"Build in progress\",\n    \"summary\": \"Building {{ $json.git_repo }}@{{ $json.ref }} for {{ $json.arch }}\"\n  }\n}",
+        "jsonBody": "={\n  \"name\": \"linglong build ({{ $json.arch }})\",\n  \"head_sha\": \"{{ $json.ref }}\",\n  \"status\": \"queued\",\n  \"details_url\": \"https://github.com/linglongdev/linglong-builder-cicd/actions/workflows/build-pr.yml\",\n  \"output\": {\n    \"title\": \"Build queued\",\n    \"summary\": \"Queued building {{ $json.git_repo }}@{{ $json.ref }} for {{ $json.arch }}\"\n  }\n}",
         "options": {}
       },
       "id": "019d20a1-1630-4ece-acbc-f965f76b7119",
@@ -386,6 +386,56 @@
     },
     {
       "parameters": {
+        "method": "GET",
+        "url": "=https://api.github.com/repos/linglongdev/linglong-builder-cicd/actions/runs/{{ $json.run_id }}/artifacts",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/vnd.github+json"
+            },
+            {
+              "name": "X-GitHub-Api-Version",
+              "value": "2022-11-28"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "8f3d2a4e-6d5c-4c1b-9a4f-2e7b1c0d5a61",
+      "name": "获取构建产物",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2920,
+        -320
+      ],
+      "credentials": {
+        "githubApi": {
+          "id": "Pzn62GLK0hSnbkgp",
+          "name": "linglong-cicd"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const original = $('计算 Check 结论').item.json;\nconst artifacts = $json.artifacts || [];\nconst base = 'https://github.com/linglongdev/linglong-builder-cicd/actions/runs';\nconst links = artifacts.map((a) => `[${a.name}](${base}/${original.run_id}/artifacts/${a.id})`).join(' · ');\nlet artifact_section = '';\nif (original.check_conclusion === 'success' && links) {\n  artifact_section = ` — Artifacts: ${links}`;\n} else if (original.check_conclusion === 'success') {\n  artifact_section = ' — Artifacts: none';\n}\nreturn { json: { ...original, artifact_section } };"
+      },
+      "id": "a6d3c4b2-9f1e-4b7a-8c2d-3f5e6a7b8c92",
+      "name": "合并构建产物信息",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3060,
+        -320
+      ]
+    },
+    {
+      "parameters": {
         "method": "PATCH",
         "url": "=https://api.github.com/repos/{{ $json.org }}/{{ $json.repo }}/check-runs/{{ $json.check_run_id }}",
         "authentication": "predefinedCredentialType",
@@ -405,7 +455,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={\n  \"status\": \"completed\",\n  \"conclusion\": \"{{ $json.check_conclusion }}\",\n  \"details_url\": \"{{ $json.run_url }}\",\n  \"output\": {\n    \"title\": \"Build {{ $json.check_conclusion }}\",\n    \"summary\": \"{{ $json.git_repo }}@{{ $json.ref }} ({{ $json.arch }}). GitHub Actions run: {{ $json.run_url }}\"\n  }\n}",
+        "jsonBody": "={\n  \"status\": \"completed\",\n  \"conclusion\": \"{{ $json.check_conclusion }}\",\n  \"details_url\": \"{{ $json.run_url }}\",\n  \"output\": {\n    \"title\": \"Build {{ $json.check_conclusion }}\",\n    \"summary\": \"{{ $json.git_repo }}@{{ $json.ref }} ({{ $json.arch }}). GitHub Actions run: {{ $json.run_url }}{{ $json.artifact_section }}\"\n  }\n}",
         "options": {}
       },
       "id": "52c9b9a7-9298-40c4-bddc-5e570030a9a3",
@@ -591,7 +641,7 @@
       "main": [
         [
           {
-            "node": "更新 Check Run",
+            "node": "获取构建产物",
             "type": "main",
             "index": 0
           }
@@ -625,6 +675,28 @@
         [
           {
             "node": "等待构建完成",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "获取构建产物": {
+      "main": [
+        [
+          {
+            "node": "合并构建产物信息",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "合并构建产物信息": {
+      "main": [
+        [
+          {
+            "node": "更新 Check Run",
             "type": "main",
             "index": 0
           }
