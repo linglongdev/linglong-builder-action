@@ -63,6 +63,14 @@ runs:
           linglong-builder-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-key }}-
           linglong-builder-${{ runner.os }}-${{ runner.arch }}-
 
+    - name: Cache linglong sources
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/linglong-sources
+        key: linglong-sources-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(inputs.file) }}
+        restore-keys: |
+          linglong-sources-v1-${{ runner.os }}-${{ runner.arch }}-
+
     - name: Build
       shell: bash
       env:
@@ -70,6 +78,7 @@ runs:
         SKIP_STRIP_SYMBOLS: ${{ inputs.skip-strip-symbols }}
         ISOLATE_NETWORK: ${{ inputs.isolate-network }}
         LINGLONG_CONNECT_TIMEOUT: "300"
+        LINGLONG_FETCH_CACHE: ${{ runner.temp }}/linglong-sources
       run: |
         set -euo pipefail
         if [ ! -f "$LINGLONG_FILE" ]; then
