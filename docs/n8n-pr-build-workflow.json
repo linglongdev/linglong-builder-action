@@ -3,7 +3,7 @@
   "nodes": [
     {
       "parameters": {
-        "content": "## Linglong PR Build\n- 仅构建 amd64 / arm64。\n- amd64：优先 amd64/linglong.yaml，否则根 linglong.yaml；arm64：arm64/linglong.yaml。\n- 用 GitHub 节点 Dispatch and Wait for Completion 触发 build-pr.yml，节点会自动传 resumeUrl。\n- 创建/更新 GitHub Check Run；轮询 Actions run 状态，最多约 2 小时。\n- linglong-cicd App 需要：Actions read & write、Checks write。\n- 启用前先停用旧的 Jenkins PR 工作流；Webhook path 复用旧值。\n- 收到 run_id 后立即把 Check Run 的 details_url 指向具体 Actions run。\n- Check Run：queued → in_progress → completed；成功后详细信息中附构建产物链接。",
+        "content": "## Linglong PR Build\n- 仅构建 amd64 / arm64。\n- amd64：优先 amd64/linglong.yaml，否则根 linglong.yaml；arm64：arm64/linglong.yaml。\n- 用 GitHub 节点 Dispatch and Wait for Completion 触发 build-pr.yml，节点会自动传 resumeUrl。\n- 创建/更新 GitHub Check Run；轮询 Actions run 状态，最多约 2 小时。\n- linglong-cicd App 需要：Actions read & write、Checks write。\n- 启用前先停用旧的 Jenkins PR 工作流；Webhook path 复用旧值。\n- 收到 run_id 后立即把 Check Run 的 details_url 指向具体 Actions run。\n- Check Run：queued → in_progress → completed；成功后详细信息中附构建产物链接。\n- 构建成功后自动在源 PR 评论区发送构建产物链接。",
         "height": 460,
         "width": 420
       },
@@ -209,7 +209,7 @@
     {
       "parameters": {
         "mode": "runOnceForEachItem",
-        "jsCode": "const original = $('合并 Check Run 信息').item.json;\nreturn { json: { ...original, run_id: $json.run_id, run_url: $json.run_url, callback: $json } };"
+        "jsCode": "const original = $('合并 Check Run 信息').item.json;\nconst source = original.git_repo || `${original.org}/${original.repo}`;\nconst ref = String(original.ref || '');\nconst sourceLabel = ref\n  ? `[${source}@${ref.slice(0, 7)}](https://github.com/${source}/commit/${ref})`\n  : `\\`${source}\\``;\nconst summary = [\n  `- **源仓库**：${sourceLabel}`,\n  `- **架构**：\\`${original.arch}\\``,\n  `- **Actions Run**：[${$json.run_id}](${$json.run_url})`,\n].join('\\n');\nconst check_payload = {\n  status: 'in_progress',\n  details_url: $json.run_url,\n  output: {\n    title: 'Build in progress',\n    summary,\n  },\n};\nreturn {\n  json: {\n    ...original,\n    run_id: $json.run_id,\n    run_url: $json.run_url,\n    callback: $json,\n    check_payload,\n  },\n};"
       },
       "id": "8a87011f-effa-44fb-8790-9e6d4648afb4",
       "name": "合并回调信息",
@@ -241,7 +241,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={\n  \"status\": \"in_progress\",\n  \"details_url\": \"{{ $json.run_url }}\",\n  \"output\": {\n    \"title\": \"Build in progress\",\n    \"summary\": \"{{ $json.git_repo }}@{{ $json.ref }} ({{ $json.arch }}). GitHub Actions run: {{ $json.run_url }}\"\n  }\n}",
+        "jsonBody": "={{ JSON.stringify($json.check_payload) }}",
         "options": {}
       },
       "id": "b7d165f8-78a8-4997-baaf-0673d25b719a",
@@ -423,7 +423,7 @@
     {
       "parameters": {
         "mode": "runOnceForEachItem",
-        "jsCode": "const original = $('计算 Check 结论').item.json;\nconst artifacts = $json.artifacts || [];\nconst base = 'https://github.com/linglongdev/linglong-builder-cicd/actions/runs';\nconst links = artifacts.map((a) => `[${a.name}](${base}/${original.run_id}/artifacts/${a.id})`).join(' · ');\nlet artifact_section = '';\nif (original.check_conclusion === 'success' && links) {\n  artifact_section = ` — Artifacts: ${links}`;\n} else if (original.check_conclusion === 'success') {\n  artifact_section = ' — Artifacts: none';\n}\nreturn { json: { ...original, artifact_section } };"
+        "jsCode": "const original = $('计算 Check 结论').item.json;\nconst artifacts = ($json.artifacts || []).filter((a) => !a.expired);\nconst base = 'https://github.com/linglongdev/linglong-builder-cicd/actions/runs';\nconst links = artifacts.map((a) => `[${a.name}](${base}/${original.run_id}/artifacts/${a.id})`);\nconst source = original.git_repo || `${original.org}/${original.repo}`;\nconst ref = String(original.ref || '');\nconst sourceLabel = ref\n  ? `[${source}@${ref.slice(0, 7)}](https://github.com/${source}/commit/${ref})`\n  : `\\`${source}\\``;\nconst summaryLines = [\n  `- **源仓库**：${sourceLabel}`,\n  `- **架构**：\\`${original.arch}\\``,\n  `- **Actions Run**：[${original.run_id}](${original.run_url})`,\n];\nconst commentLines = [\n  '✅ **构建成功**',\n  '',\n  `- 源仓库：${sourceLabel}`,\n  `- 架构：\\`${original.arch}\\``,\n  `- Actions Run：[${original.run_id}](${original.run_url})`,\n];\nif (original.check_conclusion === 'success') {\n  if (links.length) {\n    const list = links.map((link) => `  - ${link}`).join('\\n');\n    summaryLines.push(`- **构建产物**：\\n${list}`);\n    commentLines.push(`- 构建产物：\\n${list}`);\n  } else {\n    summaryLines.push('- **构建产物**：未找到');\n    commentLines.push('- 构建产物：未找到');\n  }\n}\nconst check_payload = {\n  status: 'completed',\n  conclusion: original.check_conclusion,\n  details_url: original.run_url,\n  output: {\n    title: `Build ${original.check_conclusion}`,\n    summary: summaryLines.join('\\n'),\n  },\n};\nreturn {\n  json: {\n    ...original,\n    check_payload,\n    comment_body: commentLines.join('\\n'),\n  },\n};"
       },
       "id": "a6d3c4b2-9f1e-4b7a-8c2d-3f5e6a7b8c92",
       "name": "合并构建产物信息",
@@ -432,6 +432,93 @@
       "position": [
         3060,
         -320
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "04638793-419b-4415-8d49-ded4722ab397",
+              "leftValue": "={{ $json.check_conclusion }}",
+              "rightValue": "success",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "5e23bf59-31f1-45c9-868a-6c559bdf25a2",
+      "name": "判断是否成功",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3368,
+        -144
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.github.com/repos/{{ $json.org }}/{{ $json.repo }}/issues/{{ $json.number }}/comments",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/vnd.github+json"
+            },
+            {
+              "name": "X-GitHub-Api-Version",
+              "value": "2022-11-28"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ body: $json.comment_body }) }}",
+        "options": {}
+      },
+      "id": "e207658a-d9a2-4a28-8f50-8da494e271ef",
+      "name": "评论 PR",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3592,
+        -144
+      ],
+      "credentials": {
+        "githubApi": {
+          "id": "Pzn62GLK0hSnbkgp",
+          "name": "GitHub account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const original = $('合并构建产物信息').item.json;\nreturn { json: { ...original } };"
+      },
+      "id": "fdd1dad6-30c5-4c8b-84c1-fd76c4b44ee2",
+      "name": "恢复构建信息",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3816,
+        -144
       ]
     },
     {
@@ -455,7 +542,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={\n  \"status\": \"completed\",\n  \"conclusion\": \"{{ $json.check_conclusion }}\",\n  \"details_url\": \"{{ $json.run_url }}\",\n  \"output\": {\n    \"title\": \"Build {{ $json.check_conclusion }}\",\n    \"summary\": \"{{ $json.git_repo }}@{{ $json.ref }} ({{ $json.arch }}). GitHub Actions run: {{ $json.run_url }}{{ $json.artifact_section }}\"\n  }\n}",
+        "jsonBody": "={{ JSON.stringify($json.check_payload) }}",
         "options": {}
       },
       "id": "52c9b9a7-9298-40c4-bddc-5e570030a9a3",
@@ -693,6 +780,46 @@
       ]
     },
     "合并构建产物信息": {
+      "main": [
+        [
+          {
+            "node": "判断是否成功",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "判断是否成功": {
+      "main": [
+        [
+          {
+            "node": "评论 PR",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "更新 Check Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "评论 PR": {
+      "main": [
+        [
+          {
+            "node": "恢复构建信息",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "恢复构建信息": {
       "main": [
         [
           {

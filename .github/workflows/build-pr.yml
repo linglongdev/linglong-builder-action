@@ -136,6 +136,19 @@ jobs:
           fi
           echo "file=$file" >> "$GITHUB_OUTPUT"
 
+      - name: Resolve artifact name
+        id: artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -n "${NAME:-}" ]; then
+            base="${NAME//\//_}"
+          else
+            base="${SOURCE_REPOSITORY##*/}"
+          fi
+          base="${base// /_}"
+          echo "name=${base}_${ARCH}" >> "$GITHUB_OUTPUT"
+
       - name: Build and export UAB
         uses: ./.build-action
         with:
@@ -146,7 +159,7 @@ jobs:
       - name: Upload UAB
         uses: actions/upload-artifact@v4
         with:
-          name: uab-${{ env.ARCH }}-${{ github.run_id }}
+          name: ${{ steps.artifact.outputs.name }}
           path: "*.uab"
           if-no-files-found: error
           retention-days: 30
