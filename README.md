@@ -127,6 +127,17 @@ PR artifact 名称按 `NAME` 生成（例如 `org.deepin.calculator_pr123_amd64`
 - 需要 `linglong-cicd` App 具备 `Actions: Read and write`、`Checks: write`、`Issues: write`。
 - 工作流默认 `active: false`；启用前确认 GitHub webhook 的入口 workflow 已转发到新 workflow 的 webhook URL。Webhook path 复用了旧 Webhook 节点的 path；如果入口仍指向旧路径，需要更新；如果旧入口仍会触发 Jenkins，先切换入口再启用。
 
+## n8n Release 工作流
+
+示例工作流见 [docs/n8n-release-build-workflow.json](docs/n8n-release-build-workflow.json)，可直接导入 n8n。
+
+- 由 GitHub Release webhook 触发，入口 workflow 把 `org` / `repo` / `tag` / `release` 转发到新 Release workflow。
+- 先把 tag 解析成 commit SHA，再在源仓库的该 commit 上创建 Check Run（`queued -> in_progress -> completed`）。
+- 用 `Dispatch and Wait for Completion` 触发 `build-release.yml`，构建完成后 `ll-builder push` 到目标仓库。
+- 构建成功后更新 Release body 的“构建状态”表（marker `<!-- linglong-release-status -->`），保留原有 release notes；失败不更新。
+- 只构建 `amd64` / `arm64`。旧 Jenkins Tag release workflow 仍保留，但 Release 事件已改为转发到新 workflow；`loong64` / `sw64` / `mips64` 不再由这条链路构建。
+- 需要 `linglong-cicd` App 具备 `Actions: Read and write`、`Checks: write`、`Contents: write`。
+
 ## 缓存
 
 GitHub-hosted runner 本身是临时的，没有跨构建的持久目录；持久化依赖 `actions/cache`。当前 action 使用两层缓存：
