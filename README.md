@@ -127,6 +127,15 @@ PR artifact 名称为 `uab-<arch>-<run_id>`。GitHub Actions artifact 下载需�
 - 需要 `linglong-cicd` App 具备 `Actions: Read and write`、`Checks: write`。
 - 工作流默认 `active: false`；启用前确认 GitHub webhook 的入口 workflow 已转发到新 workflow 的 webhook URL。Webhook path 复用了旧 Webhook 节点的 path；如果入口仍指向旧路径，需要更新；如果旧入口仍会触发 Jenkins，先切换入口再启用。
 
+## 缓存
+
+GitHub-hosted runner 本身是临时的，没有跨构建的持久目录；持久化依赖 `actions/cache`。当前 action 使用两层缓存：
+
+- **构建器缓存**：`~/.cache/linglong-builder`，key 包含源仓库和 `linglong.yaml` 哈希，按源仓库隔离。
+- **sources 缓存**：通过 `LINGLONG_FETCH_CACHE` 指向 `${{ runner.temp }}/linglong-sources`，key 为 `linglong-sources-v1-${runner.os}-${runner.arch}-${hashFiles(linglong.yaml)}`，`restore-keys` 只按 OS/架构回退。玲珑的 sources 按内容哈希存储，因此可以跨源仓库复用，基本不会冲突。
+
+`sources` 缓存也会覆盖 `install_dep` 使用的 `LINGLONG_FETCH_CACHE` 目录。GitHub Actions cache 每个仓库有 10GB 上限；如果源仓库很多，注意观察缓存占用。
+
 ## 运行环境说明
 
 - workflow 默认使用 GitHub-hosted runners（`ubuntu-24.04` / `ubuntu-24.04-arm`），不是内网构建机。
