@@ -148,22 +148,12 @@ jobs:
           fi
           echo "file=$file" >> "$GITHUB_OUTPUT"
 
-      - name: Resolve cache key
-        id: cache
-        shell: bash
-        env:
-          REPOSITORY_NAME: ${{ github.event.inputs.repository || github.event.client_payload.repository }}
-        run: |
-          set -euo pipefail
-          echo "key=${REPOSITORY_NAME//\//-}" >> "$GITHUB_OUTPUT"
-
       - name: Build
         uses: ./.build-action
         with:
           file: ${{ steps.linglong.outputs.file }}
           format: none
           skip-strip-symbols: true
-          cache-key: ${{ steps.cache.outputs.key }}
 
       - name: Push to destination repository
         shell: bash

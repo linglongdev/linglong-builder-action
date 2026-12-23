@@ -19,10 +19,6 @@ inputs:
     description: "Pass --isolate-network to ll-builder build"
     default: "false"
     required: false
-  cache-key:
-    description: "Optional extra cache key segment (for example the source repository)"
-    default: ""
-    required: false
 
 branding:
   icon: align-center
@@ -53,14 +49,12 @@ runs:
           sleep 10
         done
 
-    - name: Cache
+    - name: Cache linglong builder
       uses: actions/cache@v4
       with:
-        path: |
-          ~/.cache/linglong-builder
-        key: linglong-builder-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-key }}-${{ hashFiles(inputs.file) }}
+        path: ~/.cache/linglong-builder
+        key: linglong-builder-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(inputs.file) }}
         restore-keys: |
-          linglong-builder-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-key }}-
           linglong-builder-${{ runner.os }}-${{ runner.arch }}-
 
     - name: Cache linglong sources
