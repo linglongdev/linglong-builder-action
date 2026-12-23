@@ -16,6 +16,7 @@
 - 可通过 `file` 输入覆盖 `linglong.yaml` 的路径。
 - PR 构建的 UAB artifact 保留 30 天。
 - Release 构建需要在本仓库配置 secrets：`LINGLONG_USERNAME`、`LINGLONG_PASSWORD`（默认推到 `https://repo-dev.linyaps.org.cn` 的 `dev` 仓库，可用 `repo_url` / `repo_name` 覆盖）。
+- Release 构建回写源仓库 Check Run / Release 需要在本仓库配置 secrets：`LINGLONG_CICD_APP_CLIENT_ID`、`LINGLONG_CICD_APP_PRIVATE_KEY`（`linglong-cicd` GitHub App）；App 需要安装在源仓库上，并具备 `Checks: write`、`Contents: write`。
 
 ### n8n 触发方式一：`repository_dispatch`（触发不需要 Actions 权限）
 
@@ -132,11 +133,13 @@ PR artifact 名称按 `NAME` 生成（例如 `org.deepin.calculator_pr123_amd64`
 示例工作流见 [docs/n8n-release-build-workflow.json](docs/n8n-release-build-workflow.json)，可直接导入 n8n。
 
 - 由 GitHub Release webhook 触发，入口 workflow 把 `org` / `repo` / `tag` / `release` 转发到新 Release workflow。
-- 先把 tag 解析成 commit SHA，再在源仓库的该 commit 上创建 Check Run（`queued -> in_progress -> completed`）。
-- 用 `Dispatch and Wait for Completion` 触发 `build-release.yml`，构建完成后 `ll-builder push` 到目标仓库。
-- 构建成功后更新 Release body 的“构建状态”表（marker `<!-- linglong-release-status -->`），保留原有 release notes；失败不更新。
+- 先把 tag 解析成 commit SHA，再在源仓库的该 commit 上创建 `queued` Check Run，并把 `check_run_id`、`release_id` 传给 `build-release.yml`。
+- `build-release.yml` 用 `linglong-cicd` App token 自行更新状态：开始时把 Check Run 标为 `in_progress`，结束时标为 `completed`（`success` / `failure` / `cancelled` / `skipped`）；同时更新 Release body 的“构建状态”表（marker `<!-- linglong-release-status -->`），保留原有 release notes。失败也会写入失败行，手动重跑成功后会覆盖为成功。
+- 因为 `check_run_id` / `release_id` 是 workflow inputs，GitHub Actions 的 **Re-run failed jobs** 会保留它们，所以手动重试同样会同步 Check Run 和 Release body，不依赖 n8n execution 仍存活。
+- `amd64` / `arm64` 会并发触发构建；n8n 触发完所有架构后即结束，不再轮询构建状态。
+- 多个架构的 `report-status` job 通过 job-level `concurrency` group 串行化（`release-status-<仓库>-<release_id>`），避免并发读改写 Release body 时互相覆盖。
 - 只构建 `amd64` / `arm64`。旧 Jenkins Tag release workflow 仍保留，但 Release 事件已改为转发到新 workflow；`loong64` / `sw64` / `mips64` 不再由这条链路构建。
-- 需要 `linglong-cicd` App 具备 `Actions: Read and write`、`Checks: write`、`Contents: write`。
+- 需要 `linglong-cicd` App 具备 `Actions: Read and write`、`Checks: write`、`Contents: write`，并安装在源仓库上。
 
 ## 缓存
 

@@ -28,6 +28,16 @@ on:
         required: false
         type: string
         default: ""
+      check_run_id:
+        description: "Optional Check Run ID in the source repository"
+        required: false
+        type: string
+        default: ""
+      release_id:
+        description: "Optional GitHub Release ID in the source repository"
+        required: false
+        type: string
+        default: ""
       webhook:
         description: "Optional n8n webhook URL; receives the run id before the build starts"
         required: false
@@ -69,6 +79,8 @@ jobs:
       ARCH: ${{ github.event.inputs.arch || github.event.client_payload.arch }}
       INPUT_FILE: ${{ github.event.inputs.file || github.event.client_payload.file }}
       NAME: ${{ github.event.inputs.name || github.event.client_payload.name }}
+      CHECK_RUN_ID: ${{ github.event.inputs.check_run_id || github.event.client_payload.check_run_id }}
+      RELEASE_ID: ${{ github.event.inputs.release_id || github.event.client_payload.release_id }}
       REPO_URL: ${{ github.event.inputs.repo_url || github.event.client_payload.repo_url || 'https://repo-dev.linyaps.org.cn' }}
       REPO_NAME: ${{ github.event.inputs.repo_name || github.event.client_payload.repo_name || 'dev' }}
     steps:
@@ -111,6 +123,75 @@ jobs:
             -H 'Content-Type: application/json' \
             --data "$payload" \
             "$WEBHOOK_URL"
+
+      - name: Resolve source metadata
+        id: source
+        if: env.CHECK_RUN_ID != '' || env.RELEASE_ID != ''
+        shell: bash
+        env:
+          SOURCE_REPOSITORY: ${{ github.event.inputs.repository || github.event.client_payload.repository }}
+        run: |
+          set -euo pipefail
+          if [[ "$SOURCE_REPOSITORY" != */* ]]; then
+            echo "::error::repository must be owner/name (got: $SOURCE_REPOSITORY)"
+            exit 1
+          fi
+          owner="${SOURCE_REPOSITORY%%/*}"
+          repo="${SOURCE_REPOSITORY#*/}"
+          if [ -z "$owner" ] || [ -z "$repo" ] || [[ "$repo" == */* ]]; then
+            echo "::error::repository must be owner/name (got: $SOURCE_REPOSITORY)"
+            exit 1
+          fi
+          echo "owner=$owner" >> "$GITHUB_OUTPUT"
+          echo "repo=$repo" >> "$GITHUB_OUTPUT"
+
+      - name: Mint app token for in-progress status
+        id: start-token
+        if: env.CHECK_RUN_ID != ''
+        continue-on-error: true
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.LINGLONG_CICD_APP_CLIENT_ID }}
+          private-key: ${{ secrets.LINGLONG_CICD_APP_PRIVATE_KEY }}
+          owner: ${{ steps.source.outputs.owner }}
+          repositories: ${{ steps.source.outputs.repo }}
+
+      - name: Mark Check Run in progress
+        if: steps.start-token.outputs.token != ''
+        continue-on-error: true
+        uses: actions/github-script@v9
+        env:
+          TARGET_OWNER: ${{ steps.source.outputs.owner }}
+          TARGET_REPO: ${{ steps.source.outputs.repo }}
+        with:
+          github-token: ${{ steps.start-token.outputs.token }}
+          script: |
+            const owner = process.env.TARGET_OWNER;
+            const repo = process.env.TARGET_REPO;
+            const runId = process.env.GITHUB_RUN_ID;
+            const runAttempt = process.env.GITHUB_RUN_ATTEMPT || '1';
+            let runUrl = `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${runId}`;
+            if (runAttempt !== '1') runUrl += `/attempts/${runAttempt}`;
+            const source = process.env.SOURCE_REPOSITORY;
+            const ref = process.env.SOURCE_REF;
+            const arch = process.env.ARCH;
+            const attemptNote = runAttempt !== '1' ? ` (attempt ${runAttempt})` : '';
+            await github.rest.checks.update({
+              owner,
+              repo,
+              check_run_id: Number(process.env.CHECK_RUN_ID),
+              status: 'in_progress',
+              details_url: runUrl,
+              output: {
+                title: 'Build in progress',
+                summary: [
+                  `- **源仓库**：[${source}@${ref}](https://github.com/${source}/tree/${ref})`,
+                  `- **架构**：\`${arch}\``,
+                  `- **Actions Run**：[${runId}](${runUrl})${attemptNote}`,
+                ].join('\n'),
+              },
+            });
+            console.log(`Check Run ${process.env.CHECK_RUN_ID} marked in_progress`);
 
       - name: Checkout source repository
         uses: actions/checkout@v4
@@ -169,3 +250,156 @@ jobs:
             exit 1
           fi
           ll-builder push -f "$LINGLONG_FILE" --repo-url "$REPO_URL" --repo-name "$REPO_NAME"
+
+  report-status:
+    name: Report release build status
+    needs: build-and-push
+    if: always()
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: release-status-${{ github.event.inputs.repository || github.event.client_payload.repository }}-${{ github.event.inputs.release_id || github.event.client_payload.release_id || github.run_id }}
+      cancel-in-progress: false
+    timeout-minutes: 10
+    env:
+      SOURCE_REPOSITORY: ${{ github.event.inputs.repository || github.event.client_payload.repository }}
+      SOURCE_REF: ${{ github.event.inputs.ref || github.event.client_payload.ref }}
+      ARCH: ${{ github.event.inputs.arch || github.event.client_payload.arch }}
+      NAME: ${{ github.event.inputs.name || github.event.client_payload.name }}
+      CHECK_RUN_ID: ${{ github.event.inputs.check_run_id || github.event.client_payload.check_run_id }}
+      RELEASE_ID: ${{ github.event.inputs.release_id || github.event.client_payload.release_id }}
+      BUILD_RESULT: ${{ needs.build-and-push.result }}
+    steps:
+      - name: Resolve source metadata
+        id: source
+        if: env.CHECK_RUN_ID != '' || env.RELEASE_ID != ''
+        shell: bash
+        env:
+          SOURCE_REPOSITORY: ${{ github.event.inputs.repository || github.event.client_payload.repository }}
+        run: |
+          set -euo pipefail
+          if [[ "$SOURCE_REPOSITORY" != */* ]]; then
+            echo "::error::repository must be owner/name (got: $SOURCE_REPOSITORY)"
+            exit 1
+          fi
+          owner="${SOURCE_REPOSITORY%%/*}"
+          repo="${SOURCE_REPOSITORY#*/}"
+          if [ -z "$owner" ] || [ -z "$repo" ] || [[ "$repo" == */* ]]; then
+            echo "::error::repository must be owner/name (got: $SOURCE_REPOSITORY)"
+            exit 1
+          fi
+          echo "owner=$owner" >> "$GITHUB_OUTPUT"
+          echo "repo=$repo" >> "$GITHUB_OUTPUT"
+
+      - name: Mint app token for status report
+        id: report-token
+        if: env.CHECK_RUN_ID != '' || env.RELEASE_ID != ''
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.LINGLONG_CICD_APP_CLIENT_ID }}
+          private-key: ${{ secrets.LINGLONG_CICD_APP_PRIVATE_KEY }}
+          owner: ${{ steps.source.outputs.owner }}
+          repositories: ${{ steps.source.outputs.repo }}
+
+      - name: Update Check Run and Release status
+        if: env.CHECK_RUN_ID != '' || env.RELEASE_ID != ''
+        uses: actions/github-script@v9
+        env:
+          TARGET_OWNER: ${{ steps.source.outputs.owner }}
+          TARGET_REPO: ${{ steps.source.outputs.repo }}
+        with:
+          github-token: ${{ steps.report-token.outputs.token }}
+          script: |
+            const owner = process.env.TARGET_OWNER;
+            const repo = process.env.TARGET_REPO;
+            const checkRunId = Number(process.env.CHECK_RUN_ID || 0);
+            const releaseId = Number(process.env.RELEASE_ID || 0);
+            const buildResult = process.env.BUILD_RESULT || 'failure';
+            const conclusionMap = {
+              success: 'success',
+              failure: 'failure',
+              cancelled: 'cancelled',
+              skipped: 'skipped',
+            };
+            const conclusion = conclusionMap[buildResult] || 'failure';
+            const source = process.env.SOURCE_REPOSITORY || `${owner}/${repo}`;
+            const sourceRef = process.env.SOURCE_REF || '';
+            const arch = process.env.ARCH || '';
+            const name = process.env.NAME || '';
+            const runId = process.env.GITHUB_RUN_ID;
+            const runAttempt = process.env.GITHUB_RUN_ATTEMPT || '1';
+            let runUrl = `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${runId}`;
+            if (runAttempt !== '1') runUrl += `/attempts/${runAttempt}`;
+            const attemptNote = runAttempt !== '1' ? ` (attempt ${runAttempt})` : '';
+            const sourceUrl = sourceRef ? `https://github.com/${source}/tree/${sourceRef}` : `https://github.com/${source}`;
+            const releaseUrl = sourceRef ? `https://github.com/${source}/releases/tag/${sourceRef}` : `https://github.com/${source}/releases`;
+            const statusText = conclusion === 'success'
+              ? '✅ success'
+              : conclusion === 'cancelled'
+                ? '⚠️ cancelled'
+                : conclusion === 'skipped'
+                  ? '⏭️ skipped'
+                  : `❌ ${conclusion}`;
+            const summary = [
+              `- **源仓库**：[${source}@${sourceRef}](${sourceUrl})`,
+              `- **Release**：[\`${sourceRef}\`](${releaseUrl})`,
+              `- **架构**：\`${arch}\``,
+              `- **名称**：\`${name || '-'}\``,
+              `- **Actions Run**：[${runId}](${runUrl})${attemptNote}`,
+            ].join('\n');
+
+            if (checkRunId) {
+              await github.rest.checks.update({
+                owner,
+                repo,
+                check_run_id: checkRunId,
+                status: 'completed',
+                conclusion,
+                details_url: runUrl,
+                output: {
+                  title: `Build ${conclusion}`,
+                  summary,
+                },
+              });
+              console.log(`Check Run ${checkRunId} completed: ${conclusion}`);
+            } else {
+              console.log('CHECK_RUN_ID is empty; skipping Check Run update');
+            }
+
+            if (releaseId) {
+              const { data: release } = await github.rest.repos.getRelease({
+                owner,
+                repo,
+                release_id: releaseId,
+              });
+              const currentBody = release.body || '';
+              const marker = '<!-- linglong-release-status -->';
+              const idx = currentBody.indexOf(marker);
+              const prefix = (idx >= 0 ? currentBody.slice(0, idx) : currentBody).replace(/\s+$/, '');
+              const section = idx >= 0 ? currentBody.slice(idx) : '';
+              const rows = new Map();
+              const rowRe = /^\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*$/gm;
+              let match;
+              while ((match = rowRe.exec(section)) !== null) {
+                const rowArch = match[1].trim();
+                if (rowArch === '架构' || /^-+$/.test(rowArch)) continue;
+                rows.set(rowArch, { status: match[2].trim(), run: match[3].trim() });
+              }
+              rows.set(arch, { status: statusText, run: `[${runId}](${runUrl})${attemptNote}` });
+              const table = [
+                marker,
+                '## 构建状态',
+                '| 架构 | 状态 | Actions Run |',
+                '| --- | --- | --- |',
+                ...Array.from(rows.entries()).map(([rowArch, row]) => `| ${rowArch} | ${row.status} | ${row.run} |`),
+              ].join('\n');
+              const body = prefix ? `${prefix}\n\n${table}` : table;
+              await github.rest.repos.updateRelease({
+                owner,
+                repo,
+                release_id: releaseId,
+                body,
+              });
+              console.log(`Release ${releaseId} status updated for ${arch}: ${statusText}`);
+            } else {
+              console.log('RELEASE_ID is empty; skipping Release update');
+            }
