@@ -121,6 +121,7 @@ PR artifact 名称为 `uab-<arch>-<run_id>`。GitHub Actions artifact 下载需�
 
 - 只构建 `amd64` / `arm64`；amd64 优先 `amd64/linglong.yaml`，否则根 `linglong.yaml`；arm64 使用 `arm64/linglong.yaml`。
 - 用 n8n GitHub 节点的 `Dispatch and Wait for Completion` 触发 `build-pr.yml`，节点会自动把 `resumeUrl` 作为输入传给 workflow。
+- GitHub 节点等待回调上限为 10 分钟；回调步骤对 522 等错误会重试，避免回调失败时 execution 无限挂起。
 - 为每个架构创建 GitHub Check Run：初始 `queued`，收到 `run_id` 后 `in_progress` 并把 `details_url` 指向具体 Actions run，完成后 `completed`；成功时在 check 的详细信息（`output.summary`）中附构建产物链接。
 - 不添加 PR label、不自动发 PR 评论；状态由 check run 表示。
 - 需要 `linglong-cicd` App 具备 `Actions: Read and write`、`Checks: write`。

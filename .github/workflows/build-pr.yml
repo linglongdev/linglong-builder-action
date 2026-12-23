@@ -94,7 +94,7 @@ jobs:
             --arg arch "$ARCH" \
             --arg name "$NAME" \
             '{event: $event, run_id: $run_id, run_url: $run_url, workflow: $workflow, repository: $repository, ref: $ref, arch: $arch, name: $name}')
-          curl -fsS --retry 2 --retry-delay 3 --max-time 15 \
+          curl -fsS --retry 5 --retry-all-errors --retry-delay 5 --max-time 15 \
             -o /dev/null \
             -H 'Content-Type: application/json' \
             --data "$payload" \
