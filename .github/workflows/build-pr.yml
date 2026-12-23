@@ -28,6 +28,21 @@ on:
         required: false
         type: string
         default: ""
+      target_repository:
+        description: "Base repository for the PR Check Run and PR comment (defaults to repository)"
+        required: false
+        type: string
+        default: ""
+      check_run_id:
+        description: "Optional Check Run ID in the target repository"
+        required: false
+        type: string
+        default: ""
+      pr_number:
+        description: "Optional PR number in the target repository"
+        required: false
+        type: string
+        default: ""
       webhook:
         description: "Optional n8n webhook URL; receives the run id before the build starts"
         required: false
@@ -53,12 +68,18 @@ jobs:
     name: Build UAB (${{ github.event.inputs.arch || github.event.client_payload.arch }})
     runs-on: ${{ (github.event.inputs.arch || github.event.client_payload.arch) == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 120
+    outputs:
+      artifact_name: ${{ steps.artifact.outputs.name }}
+      artifact_url: ${{ steps.upload.outputs.artifact-url }}
     env:
       SOURCE_REPOSITORY: ${{ github.event.inputs.repository || github.event.client_payload.repository }}
       SOURCE_REF: ${{ github.event.inputs.ref || github.event.client_payload.ref }}
       ARCH: ${{ github.event.inputs.arch || github.event.client_payload.arch }}
       INPUT_FILE: ${{ github.event.inputs.file || github.event.client_payload.file }}
       NAME: ${{ github.event.inputs.name || github.event.client_payload.name }}
+      TARGET_REPOSITORY: ${{ github.event.inputs.target_repository || github.event.client_payload.target_repository || github.event.inputs.repository || github.event.client_payload.repository }}
+      CHECK_RUN_ID: ${{ github.event.inputs.check_run_id || github.event.client_payload.check_run_id }}
+      PR_NUMBER: ${{ github.event.inputs.pr_number || github.event.client_payload.pr_number }}
     steps:
       - name: Validate inputs
         shell: bash
@@ -99,6 +120,75 @@ jobs:
             -H 'Content-Type: application/json' \
             --data "$payload" \
             "$WEBHOOK_URL"
+
+      - name: Resolve target metadata
+        id: target
+        if: env.CHECK_RUN_ID != ''
+        shell: bash
+        env:
+          TARGET_REPOSITORY: ${{ github.event.inputs.target_repository || github.event.client_payload.target_repository || github.event.inputs.repository || github.event.client_payload.repository }}
+        run: |
+          set -euo pipefail
+          if [[ "$TARGET_REPOSITORY" != */* ]]; then
+            echo "::error::target_repository must be owner/name (got: $TARGET_REPOSITORY)"
+            exit 1
+          fi
+          owner="${TARGET_REPOSITORY%%/*}"
+          repo="${TARGET_REPOSITORY#*/}"
+          if [ -z "$owner" ] || [ -z "$repo" ] || [[ "$repo" == */* ]]; then
+            echo "::error::target_repository must be owner/name (got: $TARGET_REPOSITORY)"
+            exit 1
+          fi
+          echo "owner=$owner" >> "$GITHUB_OUTPUT"
+          echo "repo=$repo" >> "$GITHUB_OUTPUT"
+
+      - name: Mint app token for in-progress status
+        id: start-token
+        if: env.CHECK_RUN_ID != ''
+        continue-on-error: true
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.LINGLONG_CICD_APP_CLIENT_ID }}
+          private-key: ${{ secrets.LINGLONG_CICD_APP_PRIVATE_KEY }}
+          owner: ${{ steps.target.outputs.owner }}
+          repositories: ${{ steps.target.outputs.repo }}
+
+      - name: Mark Check Run in progress
+        if: steps.start-token.outputs.token != ''
+        continue-on-error: true
+        uses: actions/github-script@v9
+        env:
+          TARGET_OWNER: ${{ steps.target.outputs.owner }}
+          TARGET_REPO: ${{ steps.target.outputs.repo }}
+        with:
+          github-token: ${{ steps.start-token.outputs.token }}
+          script: |
+            const owner = process.env.TARGET_OWNER;
+            const repo = process.env.TARGET_REPO;
+            const runId = process.env.GITHUB_RUN_ID;
+            const runAttempt = process.env.GITHUB_RUN_ATTEMPT || '1';
+            let runUrl = `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${runId}`;
+            if (runAttempt !== '1') runUrl += `/attempts/${runAttempt}`;
+            const source = process.env.SOURCE_REPOSITORY;
+            const ref = process.env.SOURCE_REF;
+            const arch = process.env.ARCH;
+            const attemptNote = runAttempt !== '1' ? ` (attempt ${runAttempt})` : '';
+            await github.rest.checks.update({
+              owner,
+              repo,
+              check_run_id: Number(process.env.CHECK_RUN_ID),
+              status: 'in_progress',
+              details_url: runUrl,
+              output: {
+                title: 'Build in progress',
+                summary: [
+                  `- **源仓库**：[${source}@${ref.slice(0, 7)}](https://github.com/${source}/commit/${ref})`,
+                  `- **架构**：\`${arch}\``,
+                  `- **Actions Run**：[${runId}](${runUrl})${attemptNote}`,
+                ].join('\n'),
+              },
+            });
+            console.log(`Check Run ${process.env.CHECK_RUN_ID} marked in_progress`);
 
       - name: Checkout source repository
         uses: actions/checkout@v4
@@ -157,9 +247,158 @@ jobs:
           skip-strip-symbols: true
 
       - name: Upload UAB
+        id: upload
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.artifact.outputs.name }}
           path: "*.uab"
           if-no-files-found: error
           retention-days: 30
+
+  report-status:
+    name: Report PR build status
+    needs: build
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      SOURCE_REPOSITORY: ${{ github.event.inputs.repository || github.event.client_payload.repository }}
+      SOURCE_REF: ${{ github.event.inputs.ref || github.event.client_payload.ref }}
+      ARCH: ${{ github.event.inputs.arch || github.event.client_payload.arch }}
+      NAME: ${{ github.event.inputs.name || github.event.client_payload.name }}
+      TARGET_REPOSITORY: ${{ github.event.inputs.target_repository || github.event.client_payload.target_repository || github.event.inputs.repository || github.event.client_payload.repository }}
+      CHECK_RUN_ID: ${{ github.event.inputs.check_run_id || github.event.client_payload.check_run_id }}
+      PR_NUMBER: ${{ github.event.inputs.pr_number || github.event.client_payload.pr_number }}
+      BUILD_RESULT: ${{ needs.build.result }}
+      ARTIFACT_NAME: ${{ needs.build.outputs.artifact_name }}
+      ARTIFACT_URL: ${{ needs.build.outputs.artifact_url }}
+    steps:
+      - name: Resolve target metadata
+        id: target
+        if: env.CHECK_RUN_ID != ''
+        shell: bash
+        env:
+          TARGET_REPOSITORY: ${{ github.event.inputs.target_repository || github.event.client_payload.target_repository || github.event.inputs.repository || github.event.client_payload.repository }}
+        run: |
+          set -euo pipefail
+          if [[ "$TARGET_REPOSITORY" != */* ]]; then
+            echo "::error::target_repository must be owner/name (got: $TARGET_REPOSITORY)"
+            exit 1
+          fi
+          owner="${TARGET_REPOSITORY%%/*}"
+          repo="${TARGET_REPOSITORY#*/}"
+          if [ -z "$owner" ] || [ -z "$repo" ] || [[ "$repo" == */* ]]; then
+            echo "::error::target_repository must be owner/name (got: $TARGET_REPOSITORY)"
+            exit 1
+          fi
+          echo "owner=$owner" >> "$GITHUB_OUTPUT"
+          echo "repo=$repo" >> "$GITHUB_OUTPUT"
+
+      - name: Mint app token for status report
+        id: report-token
+        if: env.CHECK_RUN_ID != ''
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.LINGLONG_CICD_APP_CLIENT_ID }}
+          private-key: ${{ secrets.LINGLONG_CICD_APP_PRIVATE_KEY }}
+          owner: ${{ steps.target.outputs.owner }}
+          repositories: ${{ steps.target.outputs.repo }}
+
+      - name: Update Check Run and PR comment
+        if: env.CHECK_RUN_ID != ''
+        uses: actions/github-script@v9
+        env:
+          TARGET_OWNER: ${{ steps.target.outputs.owner }}
+          TARGET_REPO: ${{ steps.target.outputs.repo }}
+        with:
+          github-token: ${{ steps.report-token.outputs.token }}
+          script: |
+            const owner = process.env.TARGET_OWNER;
+            const repo = process.env.TARGET_REPO;
+            const checkRunId = Number(process.env.CHECK_RUN_ID || 0);
+            const prNumber = Number(process.env.PR_NUMBER || 0);
+            const buildResult = process.env.BUILD_RESULT || 'failure';
+            const conclusionMap = {
+              success: 'success',
+              failure: 'failure',
+              cancelled: 'cancelled',
+              skipped: 'skipped',
+            };
+            const conclusion = conclusionMap[buildResult] || 'failure';
+            const source = process.env.SOURCE_REPOSITORY || '';
+            const sourceRef = process.env.SOURCE_REF || '';
+            const arch = process.env.ARCH || '';
+            const runId = process.env.GITHUB_RUN_ID;
+            const runAttempt = process.env.GITHUB_RUN_ATTEMPT || '1';
+            let runUrl = `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${runId}`;
+            if (runAttempt !== '1') runUrl += `/attempts/${runAttempt}`;
+            const attemptNote = runAttempt !== '1' ? ` (attempt ${runAttempt})` : '';
+            const sourceLabel = sourceRef
+              ? `[${source}@${sourceRef.slice(0, 7)}](https://github.com/${source}/commit/${sourceRef})`
+              : `\`${source}\``;
+            const artifactName = process.env.ARTIFACT_NAME || '';
+            const artifactUrl = process.env.ARTIFACT_URL || '';
+            const artifactLabel = artifactUrl
+              ? `[${artifactName || 'artifact'}](${artifactUrl})`
+              : '未找到';
+            const summaryLines = [
+              `- **源仓库**：${sourceLabel}`,
+              `- **架构**：\`${arch}\``,
+              `- **Actions Run**：[${runId}](${runUrl})${attemptNote}`,
+            ];
+            if (conclusion === 'success') {
+              summaryLines.push(`- **构建产物**：${artifactLabel}`);
+            }
+            await github.rest.checks.update({
+              owner,
+              repo,
+              check_run_id: checkRunId,
+              status: 'completed',
+              conclusion,
+              details_url: runUrl,
+              output: {
+                title: `Build ${conclusion}`,
+                summary: summaryLines.join('\n'),
+              },
+            });
+            console.log(`Check Run ${checkRunId} completed: ${conclusion}`);
+
+            if (conclusion === 'success' && prNumber) {
+              const marker = `<!-- linglong-pr-build:${checkRunId} -->`;
+              const commentBody = [
+                '✅ **构建成功**',
+                '',
+                `- 源仓库：${sourceLabel}`,
+                `- 架构：\`${arch}\``,
+                `- Actions Run：[${runId}](${runUrl})${attemptNote}`,
+                `- 构建产物：${artifactLabel}`,
+                '',
+                marker,
+              ].join('\n');
+              const comments = await github.paginate(github.rest.issues.listComments, {
+                owner,
+                repo,
+                issue_number: prNumber,
+                per_page: 100,
+              });
+              const existing = comments.find((comment) => (comment.body || '').includes(marker));
+              if (existing) {
+                await github.rest.issues.updateComment({
+                  owner,
+                  repo,
+                  comment_id: existing.id,
+                  body: commentBody,
+                });
+                console.log(`Updated PR comment ${existing.id} on #${prNumber}`);
+              } else {
+                await github.rest.issues.createComment({
+                  owner,
+                  repo,
+                  issue_number: prNumber,
+                  body: commentBody,
+                });
+                console.log(`Created PR comment on #${prNumber}`);
+              }
+            } else if (conclusion === 'success' && !prNumber) {
+              console.log('PR_NUMBER is empty; skipping PR comment');
+            }
